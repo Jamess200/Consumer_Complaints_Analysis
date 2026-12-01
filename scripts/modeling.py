@@ -1,3 +1,5 @@
+import sys
+
 import pandas as pd
 from tqdm import tqdm
 from sklearn.model_selection import train_test_split
@@ -14,7 +16,8 @@ from imblearn.over_sampling import SMOTE
 from pathlib import Path
 
 # === FILE PATHS ===
-file_path = 'complaints_cleaned.csv'
+# Usage: python scripts/modeling.py [path/to/complaints_cleaned.csv]
+file_path = sys.argv[1] if len(sys.argv) > 1 else 'complaints_cleaned.csv'
 figures_path = Path("figures/model_outputs")
 figures_path.mkdir(parents=True, exist_ok=True)
 
@@ -63,20 +66,35 @@ def evaluate(model, name, stage, short_name, when, X_test, y_test):
         "disputed_f1": round(report["1"]["f1-score"], 4),
     })
 
+# === FEATURES AND TARGET ===
+features = [
+    'product', 'sub_product', 'issue', 'submitted_via',
+    'company_response_to_consumer', 'timely_response?'
+]
+target = 'consumer_disputed?'
+
+
+def normalise(name):
+    return name.strip().lower().replace(" ", "_").replace("-", "_")
+
+
 # === LOAD DATA IN CHUNKS ===
+# Only the columns the model needs are read, which keeps memory use low on the full file.
 chunk_size = 500_000
+needed = set(features + [target])
 chunks = []
 
-print(" Estimating number of chunks...")
-total_chunks = sum(1 for _ in pd.read_csv(file_path, chunksize=chunk_size))
-
 print(" Loading cleaned data in chunks...")
-for chunk in tqdm(pd.read_csv(file_path, chunksize=chunk_size), total=total_chunks, desc="Reading Chunks"):
+reader = pd.read_csv(file_path, chunksize=chunk_size, usecols=lambda c: normalise(c) in needed, dtype=str)
+for chunk in tqdm(reader, desc="Reading Chunks"):
     chunks.append(chunk)
 
 df = pd.concat(chunks, ignore_index=True)
-df.columns = df.columns.str.strip().str.lower().str.replace(" ", "_").str.replace("-", "_")
-print(" Data loaded.")
+df.columns = [normalise(c) for c in df.columns]
+missing = needed - set(df.columns)
+if missing:
+    raise ValueError(f"Columns missing from {file_path}: {sorted(missing)}")
+print(f" Data loaded: {len(df):,} rows.")
 
 # === CLEAN TARGET COLUMN ===
 df = df.dropna(subset=['consumer_disputed?'])
@@ -84,10 +102,6 @@ df = df[df['consumer_disputed?'].isin(['Yes', 'No'])]
 df['consumer_disputed_binary'] = df['consumer_disputed?'].map({'Yes': 1, 'No': 0})
 
 # === FEATURES ===
-features = [
-    'product', 'sub_product', 'issue', 'submitted_via',
-    'company_response_to_consumer', 'timely_response?'
-]
 df = df.dropna(subset=features)
 
 # === ENCODING ===
